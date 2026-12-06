@@ -1,0 +1,375 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>실시간 동시통역</title>
+<style>
+:root{--bg:#0f1115;--card:#181b22;--line:#2a2f3a;--tx:#e8eaf0;--mut:#8b93a5;--ac:#4f8cff;--ok:#33c27f;--err:#ff5d5d}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--tx);font:15px/1.5 -apple-system,"Malgun Gothic",sans-serif}
+header{padding:14px 20px;border-bottom:1px solid var(--line);display:flex;align-items:center;gap:12px}
+header h1{font-size:18px;margin:0}
+.wrap{display:grid;grid-template-columns:340px 1fr;gap:16px;padding:16px;max-width:1300px;margin:auto}
+@media(max-width:860px){.wrap{grid-template-columns:1fr}}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px}
+.card h2{font-size:14px;margin:0 0 10px;color:var(--mut);font-weight:600}
+label{display:block;font-size:13px;color:var(--mut);margin:10px 0 4px}
+input,select,button{font:inherit;color:var(--tx);background:#10131a;border:1px solid var(--line);border-radius:8px;padding:8px 10px;width:100%}
+input[type=range]{padding:0}
+input[type=checkbox]{width:auto;margin-right:6px}
+button{cursor:pointer}
+button.primary{background:var(--ac);border-color:var(--ac);font-weight:700;padding:12px}
+button.stop{background:var(--err);border-color:var(--err);font-weight:700;padding:12px}
+.row{display:flex;gap:8px}.row>*{flex:1}
+.chk{display:flex;align-items:center;font-size:13px;color:var(--tx);margin:8px 0}
+.small{font-size:12px;color:var(--mut)}
+#stage{min-height:150px;display:flex;flex-direction:column;justify-content:center;gap:8px}
+#cur{font-weight:700;line-height:1.35;word-break:keep-all}
+#curSrc{color:var(--mut)}
+#log{max-height:46vh;overflow:auto;margin-top:14px;border-top:1px solid var(--line);padding-top:8px}
+.it{padding:8px 0;border-bottom:1px solid #20242e}
+.it .tr{font-size:1.05em}.it .src{color:var(--mut);font-size:.88em}
+.it.skip .tr::after{content:" (음성 건너뜀)";color:var(--mut);font-size:.8em}
+.bar{height:8px;background:#10131a;border-radius:4px;overflow:hidden;margin-top:8px}
+#lvl{height:100%;width:0;background:var(--ok);transition:width .08s}
+#status{font-size:13px;color:var(--mut);margin-top:6px}
+#status.err{color:var(--err)}
+details{margin-top:10px;font-size:13px;color:var(--mut)}
+details li{margin:4px 0}
+.hide{display:none}
+</style>
+</head>
+<body>
+<header><h1>🎧 실시간 동시통역</h1><span class="small">영상 소리 → 인식 → 번역 → 자막 + 음성(이어폰/스피커 선택)</span></header>
+<div class="wrap">
+<aside>
+ <div class="card">
+  <h2>1. 설정</h2>
+  <label>OpenAI API 키</label>
+  <input id="key" type="password" placeholder="sk-..." autocomplete="off">
+  <div class="chk"><input type="checkbox" id="remember"><span>이 PC에 키 기억하기 (공용 PC에서는 끄세요)</span></div>
+  <div class="row">
+   <div><label>영상 언어</label>
+    <select id="src"><option value="auto">자동 감지</option><option value="en">영어</option><option value="ja">일본어</option><option value="zh">중국어</option><option value="es">스페인어</option><option value="fr">프랑스어</option><option value="de">독일어</option><option value="it">이탈리아어</option><option value="pt">포르투갈어</option><option value="ru">러시아어</option><option value="vi">베트남어</option><option value="th">태국어</option><option value="ko">한국어</option></select></div>
+   <div><label>번역 언어</label>
+    <select id="tgt"><option value="ko">한국어</option><option value="en">영어</option><option value="ja">일본어</option><option value="zh">중국어</option></select></div>
+  </div>
+ </div>
+ <div class="card" style="margin-top:12px">
+  <h2>2. 번역 음성 출력</h2>
+  <label>출력 방식</label>
+  <select id="voiceMode">
+   <option value="openai">OpenAI 음성 (자연스러움, 출력 장치 선택 가능)</option>
+   <option value="browser">브라우저 기본 음성 (무료, 기본 장치로만 재생)</option>
+   <option value="off">음성 없음 (자막만)</option>
+  </select>
+  <div id="devBox">
+   <label>재생 장치 (예: 블루투스 이어폰)</label>
+   <div class="row"><input id="devName" readonly value="시스템 기본 장치"><button id="pickDev" style="flex:0 0 auto;width:auto">선택</button></div>
+   <div class="row" style="margin-top:8px"><button id="testDev">🔊 테스트음</button><button id="resetDev">기본 장치로</button></div>
+   <select id="devList" class="hide" style="margin-top:8px"></select>
+  </div>
+  <label>음성 크기 <span id="volV"></span></label><input id="vol" type="range" min="0" max="1" step="0.05" value="1">
+  <label>재생 속도 <span id="spdV"></span></label><input id="spd" type="range" min="0.8" max="1.6" step="0.05" value="1.1">
+  <label>밀렸을 때 따라잡기 (대기 음성 개수 초과 시 오래된 것 건너뜀)</label>
+  <select id="backlog"><option value="2">빠르게 (2개)</option><option value="4" selected>보통 (4개)</option><option value="99">모두 재생</option></select>
+  <div class="chk" style="margin-top:10px"><input type="checkbox" id="gate"><span>번역 음성 재생 중엔 인식 일시정지 (화면/시스템 전체 공유 시 되먹임 방지)</span></div>
+ </div>
+ <div class="card" style="margin-top:12px">
+  <h2>3. 시작</h2>
+  <button id="go" class="primary">▶ 영상 소리 가져와서 통역 시작</button>
+  <div class="bar"><div id="lvl"></div></div>
+  <div id="status">대기 중</div>
+  <details><summary>사용법 / 주의</summary><ul>
+   <li><b>이 앱 탭과 영상 탭은 따로</b> 여세요. 시작을 누르면 공유 창이 뜹니다.</li>
+   <li>크롬/엣지에서 <b>「Chrome 탭」 → 영상 탭 선택 → 「탭 오디오도 공유」 체크</b>. (탭 오디오는 번역 음성과 섞이지 않아 가장 안전)</li>
+   <li>스피커로 영상을 듣고 이어폰으로 통역을 듣고 싶다면, 영상은 시스템 기본 장치(스피커)로 두고 위에서 재생 장치를 이어폰으로 선택하세요. 둘 다 이어폰이면 번역이 원음과 겹치니 영상 볼륨을 낮추세요.</li>
+   <li>유튜브 등 영상에 자막이 있으면 자막이 더 정확합니다. 이 앱은 자막이 없는 영상용입니다.</li>
+   <li>통역은 말이 끊기는 지점(약 1~2초 침묵) 이후 나오므로 <b>2~5초 지연</b>이 정상입니다. 진짜 동시(말과 동시) 통역은 아닙니다.</li>
+   <li>API 사용료는 본인 키로 청구됩니다(대략 시간당 1~2달러 안팎 예상, 정확한 단가는 OpenAI 요금표 확인). 키에 사용 한도를 걸어 두세요.</li>
+   <li>저작권 있는 영상의 통역 내용은 개인 시청용으로만 쓰세요.</li>
+  </ul></details>
+ </div>
+</aside>
+<main class="card">
+ <div class="row" style="align-items:center">
+  <h2 style="margin:0;flex:1">번역 자막</h2>
+  <label class="chk" style="margin:0;flex:0 0 auto"><input type="checkbox" id="showSrc" checked>원문</label>
+  <div style="flex:0 0 140px"><input id="fs" type="range" min="18" max="64" value="34"></div>
+ </div>
+ <div id="stage"><div id="cur" style="font-size:34px">시작하면 여기에 번역이 표시됩니다.</div><div id="curSrc"></div></div>
+ <div id="log"></div>
+</main>
+</div>
+<script>
+'use strict';
+const $=id=>document.getElementById(id);
+const LS='liveInterp.v1';
+const LANG={ko:'한국어',en:'영어',ja:'일본어',zh:'중국어',es:'스페인어',fr:'프랑스어',de:'독일어',it:'이탈리아어',pt:'포르투갈어',ru:'러시아어',vi:'베트남어',th:'태국어'};
+const BCP={ko:'ko-KR',en:'en-US',ja:'ja-JP',zh:'zh-CN'};
+const MODELS={stt:'whisper-1',chat:'gpt-4o-mini',tts:'tts-1',voice:'alloy'}; // 필요 시 여기서 교체
+const SR=16000;
+let cfg={sinkId:'',sinkLabel:'시스템 기본 장치'};
+let run=null; // 실행 상태
+
+// ---------- 설정 저장/복원 ----------
+function save(){
+  const d={src:$('src').value,tgt:$('tgt').value,voiceMode:$('voiceMode').value,vol:$('vol').value,spd:$('spd').value,
+    backlog:$('backlog').value,gate:$('gate').checked,showSrc:$('showSrc').checked,fs:$('fs').value,sinkId:cfg.sinkId,sinkLabel:cfg.sinkLabel,remember:$('remember').checked};
+  if(d.remember)d.key=$('key').value;
+  localStorage.setItem(LS,JSON.stringify(d));
+}
+function restore(){
+  let d={};try{d=JSON.parse(localStorage.getItem(LS)||'{}')}catch(e){}
+  for(const k of ['src','tgt','voiceMode','vol','spd','backlog','fs'])if(d[k]!=null)$(k).value=d[k];
+  if(d.gate!=null)$('gate').checked=d.gate;
+  if(d.showSrc!=null)$('showSrc').checked=d.showSrc;
+  if(d.key)$('key').value=d.key;
+  $('remember').checked=!!d.remember;
+  cfg.sinkId=d.sinkId||'';cfg.sinkLabel=d.sinkLabel||'시스템 기본 장치';
+  $('devName').value=cfg.sinkLabel;
+  applyUi();
+}
+function applyUi(){
+  $('volV').textContent=Math.round($('vol').value*100)+'%';
+  $('spdV').textContent='×'+$('spd').value;
+  $('cur').style.fontSize=$('fs').value+'px';
+  $('curSrc').style.display=$('showSrc').checked?'':'none';
+  document.querySelectorAll('.it .src').forEach(e=>e.style.display=$('showSrc').checked?'':'none');
+  $('devBox').classList.toggle('hide',$('voiceMode').value!=='openai');
+  if(run)run.audioEls.forEach(a=>{a.volume=+$('vol').value;a.playbackRate=+$('spd').value});
+}
+document.querySelectorAll('input,select').forEach(e=>e.addEventListener('input',()=>{applyUi();save()}));
+function setStatus(t,err){$('status').textContent=t;$('status').className=err?'err':''}
+
+// ---------- 출력 장치 ----------
+$('pickDev').onclick=async()=>{
+  try{
+    if(navigator.mediaDevices.selectAudioOutput){
+      const d=await navigator.mediaDevices.selectAudioOutput();
+      cfg.sinkId=d.deviceId;cfg.sinkLabel=d.label||'선택한 장치';
+    }else{
+      // 대체: 장치 목록
+      const list=(await navigator.mediaDevices.enumerateDevices()).filter(d=>d.kind==='audiooutput');
+      const sel=$('devList');sel.innerHTML='';
+      list.forEach(d=>{const o=document.createElement('option');o.value=d.deviceId;o.textContent=d.label||('장치 '+d.deviceId.slice(0,6));sel.appendChild(o)});
+      sel.classList.remove('hide');
+      sel.onchange=()=>{cfg.sinkId=sel.value;cfg.sinkLabel=sel.options[sel.selectedIndex].text;$('devName').value=cfg.sinkLabel;save()};
+      sel.onchange();
+    }
+    $('devName').value=cfg.sinkLabel;save();
+  }catch(e){setStatus('장치 선택 취소/실패: '+e.message,true)}
+};
+$('resetDev').onclick=()=>{cfg.sinkId='';cfg.sinkLabel='시스템 기본 장치';$('devName').value=cfg.sinkLabel;save()};
+async function newAudio(url){
+  const a=new Audio(url);
+  a.volume=+$('vol').value;a.playbackRate=+$('spd').value;
+  if(cfg.sinkId&&a.setSinkId){try{await a.setSinkId(cfg.sinkId)}catch(e){setStatus('이 장치로 출력 불가, 기본 장치로 재생: '+e.message,true)}}
+  return a;
+}
+$('testDev').onclick=async()=>{
+  const n=SR*0.5,f=new Float32Array(n);
+  for(let i=0;i<n;i++)f[i]=Math.sin(2*Math.PI*660*i/SR)*0.3*Math.min(1,(n-i)/2000);
+  const url=URL.createObjectURL(wav(f));
+  const a=await newAudio(url);a.playbackRate=1;a.play().catch(e=>setStatus(e.message,true));
+  a.onended=()=>URL.revokeObjectURL(url);
+};
+
+// ---------- 오디오 유틸 ----------
+function wav(f32){
+  const b=new ArrayBuffer(44+f32.length*2),v=new DataView(b);
+  const w=(o,s)=>{for(let i=0;i<s.length;i++)v.setUint8(o+i,s.charCodeAt(i))};
+  w(0,'RIFF');v.setUint32(4,36+f32.length*2,true);w(8,'WAVEfmt ');v.setUint32(16,16,true);v.setUint16(20,1,true);v.setUint16(22,1,true);
+  v.setUint32(24,SR,true);v.setUint32(28,SR*2,true);v.setUint16(32,2,true);v.setUint16(34,16,true);w(36,'data');v.setUint32(40,f32.length*2,true);
+  for(let i=0;i<f32.length;i++){const s=Math.max(-1,Math.min(1,f32[i]));v.setInt16(44+i*2,s<0?s*0x8000:s*0x7fff,true)}
+  return new Blob([b],{type:'audio/wav'});
+}
+function downsample(inp,rate){
+  if(rate===SR)return Float32Array.from(inp);
+  const r=rate/SR,n=Math.floor(inp.length/r),o=new Float32Array(n);
+  for(let i=0;i<n;i++){const a=Math.floor(i*r),b=Math.max(a+1,Math.floor((i+1)*r));let s=0;for(let j=a;j<b;j++)s+=inp[j];o[i]=s/(b-a)}
+  return o;
+}
+
+// ---------- 구간 분리(무음 감지) ----------
+function makeSegmenter(onSeg){
+  let noise=0.004,speaking=false,seg=[],pre=[],total=0,speech=0,silent=0;
+  const reset=()=>{speaking=false;seg=[];total=0;speech=0;silent=0};
+  function end(){
+    if(speech>=SR*0.4){
+      const out=new Float32Array(total);let o=0;for(const c of seg){out.set(c,o);o+=c.length}
+      onSeg(out);
+    }
+    reset();
+  }
+  return {
+    push(fr,gated){
+      let s=0;for(let i=0;i<fr.length;i++)s+=fr[i]*fr[i];
+      const rms=Math.sqrt(s/fr.length);
+      if(gated){reset();pre=[];return rms}
+      if(!speaking)noise=Math.max(0.002,noise*0.95+rms*0.05);
+      const isSp=rms>Math.max(0.008,noise*2.5);
+      if(!speaking){
+        pre.push(fr);if(pre.length>3)pre.shift();
+        if(isSp){speaking=true;seg=[...pre];pre=[];total=seg.reduce((a,c)=>a+c.length,0);speech=fr.length;silent=0}
+      }else{
+        seg.push(fr);total+=fr.length;
+        if(isSp){speech+=fr.length;silent=0}else silent+=fr.length;
+        if((silent>=SR*0.7)||(total>SR*6&&silent>=SR*0.3)||total>=SR*12)end();
+      }
+      return rms;
+    },
+    flush(){if(speaking)end()}
+  };
+}
+
+// ---------- OpenAI 호출 ----------
+async function api(path,opt){
+  const r=await fetch('https://api.openai.com/v1/'+path,{...opt,headers:{...(opt.headers||{}),Authorization:'Bearer '+$('key').value.trim()}});
+  if(!r.ok){
+    let m='';try{m=(await r.json()).error.message}catch(e){m=await r.text().catch(()=>'')}
+    const e=new Error(`API ${r.status}: ${m}`);e.status=r.status;throw e;
+  }
+  return r;
+}
+const JUNK=/^(thank(s| you)( so much)?( for watching)?[.!]?|you[.!]?|bye[.!]?|\.+|♪.*|\[.*\]|\(.*\))$/i;
+async function transcribe(blob){
+  const fd=new FormData();fd.append('file',blob,'seg.wav');fd.append('model',MODELS.stt);
+  if(run.src!=='auto')fd.append('language',run.src);
+  if(run.lastSrc)fd.append('prompt',run.lastSrc.slice(-200));
+  const j=await (await api('audio/transcriptions',{method:'POST',body:fd})).json();
+  return (j.text||'').trim();
+}
+async function translate(text){
+  const sys=`You are a live simultaneous interpreter. Translate the speaker's words into ${LANG[run.tgt]}. Output ONLY the translation in natural spoken style, no notes or quotes. The text may be a fragment of a longer sentence; translate it as is. If it is already in ${LANG[run.tgt]}, repeat it unchanged.`;
+  const msgs=[{role:'system',content:sys}];
+  run.hist.slice(-3).forEach(h=>{msgs.push({role:'user',content:h[0]},{role:'assistant',content:h[1]})});
+  msgs.push({role:'user',content:text});
+  const j=await (await api('chat/completions',{method:'POST',headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({model:MODELS.chat,messages:msgs,temperature:0.2})})).json();
+  return (j.choices[0].message.content||'').trim();
+}
+async function ttsBlob(text){
+  const r=await api('audio/speech',{method:'POST',headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({model:MODELS.tts,voice:MODELS.voice,input:text,response_format:'mp3'})});
+  return r.blob();
+}
+
+// ---------- 처리 파이프라인 ----------
+function addItem(){
+  const d=document.createElement('div');d.className='it';
+  d.innerHTML='<div class="tr">…</div><div class="src"></div>';
+  d.querySelector('.src').style.display=$('showSrc').checked?'':'none';
+  $('log').prepend(d);return d;
+}
+let chain=Promise.resolve();
+function enqueue(f32){
+  if(!run)return;
+  const item=addItem();
+  const blob=wav(f32);
+  chain=chain.then(()=>handle(blob,item)).catch(e=>fail(e));
+}
+async function handle(blob,item){
+  if(!run)return;
+  setStatus('인식·번역 중…');
+  const src=await transcribe(blob);
+  if(!run)return;
+  if(src.length<2||JUNK.test(src)){item.remove();setStatus('통역 중 (듣는 중)');return}
+  run.lastSrc=src;
+  item.querySelector('.src').textContent=src;
+  const tr=await translate(src);
+  if(!run)return;
+  run.hist.push([src,tr]);
+  item.querySelector('.tr').textContent=tr;
+  $('cur').textContent=tr;$('curSrc').textContent=src;
+  setStatus('통역 중 (듣는 중)');
+  speak(tr,item);
+}
+function fail(e){
+  console.error(e);
+  const m=e.status===401?'API 키가 올바르지 않습니다.':e.status===429?'사용 한도/속도 제한에 걸렸습니다.':e.message;
+  if(e.status===401||e.status===429){setStatus(m,true);stop(true)}
+  else setStatus('오류(계속 진행): '+m,true);
+}
+
+// ---------- 번역 음성 재생 ----------
+function speak(text,item){
+  const mode=$('voiceMode').value;
+  if(mode==='off')return;
+  const e={text,item,p:mode==='openai'?ttsBlob(text).catch(err=>{fail(err);return null}):null};
+  run.pq.push(e);
+  if(!run.playing)playLoop();
+}
+async function playLoop(){
+  run.playing=true;
+  while(run&&run.pq.length){
+    const e=run.pq.shift();
+    if(run.pq.length>=+$('backlog').value){e.item.classList.add('skip');continue}
+    run.speaking=true;
+    try{
+      if(e.p){
+        const b=await e.p;if(!b||!run)continue;
+        const url=URL.createObjectURL(b),a=await newAudio(url);
+        run.audioEls.add(a);
+        await new Promise(res=>{a.onended=a.onerror=res;a.play().catch(res)});
+        run.audioEls.delete(a);URL.revokeObjectURL(url);
+      }else{
+        await new Promise(res=>{
+          const u=new SpeechSynthesisUtterance(e.text);u.lang=BCP[run.tgt]||'ko-KR';
+          u.volume=+$('vol').value;u.rate=+$('spd').value;u.onend=u.onerror=res;speechSynthesis.speak(u);
+        });
+      }
+    }catch(err){console.error(err)}
+    run.speaking=false;
+  }
+  if(run)run.playing=false;
+}
+
+// ---------- 시작 / 종료 ----------
+async function start(){
+  const key=$('key').value.trim();
+  const needKey=true; // 인식·번역에 필요
+  if(needKey&&!key){setStatus('OpenAI API 키를 입력하세요.',true);return}
+  if(!navigator.mediaDevices||!navigator.mediaDevices.getDisplayMedia){setStatus('이 브라우저는 화면/탭 오디오 캡처를 지원하지 않습니다. 크롬 또는 엣지를 사용하세요.',true);return}
+  let stream;
+  try{stream=await navigator.mediaDevices.getDisplayMedia({video:true,audio:true})}
+  catch(e){setStatus('공유가 취소되었습니다.',true);return}
+  const at=stream.getAudioTracks()[0];
+  if(!at){stream.getTracks().forEach(t=>t.stop());setStatus('오디오가 공유되지 않았습니다. 공유 창에서 「탭 오디오도 공유」를 체크하세요.',true);return}
+  const surface=(stream.getVideoTracks()[0]?.getSettings().displaySurface)||'';
+  const ctx=new (window.AudioContext||window.webkitAudioContext)();
+  const srcNode=ctx.createMediaStreamSource(new MediaStream([at]));
+  const proc=ctx.createScriptProcessor(4096,1,1);
+  const mute=ctx.createGain();mute.gain.value=0;
+  srcNode.connect(proc);proc.connect(mute);mute.connect(ctx.destination); // 원음은 다시 재생하지 않음
+  run={key,stream,ctx,proc,srcNode,src:$('src').value,tgt:$('tgt').value,hist:[],lastSrc:'',pq:[],playing:false,speaking:false,audioEls:new Set(),surface};
+  const seg=makeSegmenter(enqueue);
+  proc.onaudioprocess=e=>{
+    if(!run)return;
+    const gate=$('gate').checked&&run.speaking;
+    const rms=seg.push(downsample(e.inputBuffer.getChannelData(0),ctx.sampleRate),gate);
+    $('lvl').style.width=Math.min(100,rms*400)+'%';
+  };
+  stream.getTracks().forEach(t=>t.addEventListener('ended',()=>stop()));
+  if(surface&&surface!=='browser'&&!$('gate').checked)setStatus('통역 중 — 화면/시스템 전체를 공유 중이면 번역 음성이 다시 인식될 수 있습니다. 「인식 일시정지」 옵션을 켜세요.');
+  else setStatus('통역 중 (듣는 중)');
+  $('go').textContent='■ 중지';$('go').className='stop';
+  $('cur').textContent='듣는 중…';$('curSrc').textContent='';
+}
+function stop(keepMsg){
+  if(!run)return;
+  const r=run;run=null;
+  try{r.proc.onaudioprocess=null;r.srcNode.disconnect();r.ctx.close()}catch(e){}
+  r.stream.getTracks().forEach(t=>t.stop());
+  r.audioEls.forEach(a=>a.pause());
+  try{speechSynthesis.cancel()}catch(e){}
+  $('go').textContent='▶ 영상 소리 가져와서 통역 시작';$('go').className='primary';
+  $('lvl').style.width='0';
+  if(!keepMsg)setStatus('중지됨');
+}
+$('go').onclick=()=>run?stop():start();
+restore();
+</script>
+</body>
+</html>
