@@ -1,0 +1,29 @@
+{
+  "name": "live-interpreter",
+  "version": "1.0.0",
+  "description": "실시간 동시통역 (Gemini) 데스크톱 앱",
+  "main": "main.js",
+  "scripts": {
+    "prep": "node prep.js",
+    "start": "node prep.js && electron .",
+    "dist": "node prep.js && electron-builder --mac"
+  },
+  "devDependencies": {
+    "electron": "^39.6.0",
+    "electron-builder": "^25.1.8"
+  },
+  "build": {
+    "appId": "app.liveinterpreter.desktop",
+    "productName": "실시간 동시통역",
+    "files": ["main.js", "web/**"],
+    "mac": {
+      "target": ["dmg", "zip"],
+      "category": "public.app-category.utilities",
+      "extendInfo": {
+        "NSAudioCaptureUsageDescription": "컴퓨터에서 재생되는 영상 소리를 통역하기 위해 시스템 오디오를 사용합니다.",
+        "NSMicrophoneUsageDescription": "마이크로 들리는 소리를 통역하기 위해 사용합니다.",
+        "NSScreenCaptureUsageDescription": "시스템 소리 캡처 권한을 위해 사용합니다(화면은 저장하지 않습니다)."
+      }
+    }
+  }
+}

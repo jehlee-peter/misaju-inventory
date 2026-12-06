@@ -71,6 +71,10 @@ a{color:var(--ac)}
    <option value="tab">🖥 탭 오디오 직접 가져오기 — PC 크롬/엣지 전용 (음질 최고)</option>
   </select>
   <div class="small" id="inputHelp" style="margin-top:6px"></div>
+  <div id="inBox">
+   <div class="row" style="margin-top:8px"><select id="inDev"><option value="">마이크: 기본 장치</option></select><button id="pickIn" style="flex:0 0 auto;width:auto">장치 목록</button></div>
+   <div class="small">맥에서 BlackHole 같은 가상 장치로 모든 프로그램 소리를 가져올 때 여기서 고르세요.</div>
+  </div>
  </div>
  <div class="card">
   <h2>3. 번역 음성 / 이어폰</h2>
@@ -130,14 +134,15 @@ const TTS_MODEL='gemini-2.5-flash-preview-tts',TTS_VOICE='Kore';
 const API='https://generativelanguage.googleapis.com/v1beta/';
 const PACE={fast:{sil:.6,soft:3,max:8},mid:{sil:.8,soft:6,max:12},save:{sil:1,soft:10,max:20}};
 const HAS_DISPLAY=!!(navigator.mediaDevices&&navigator.mediaDevices.getDisplayMedia);
+const IS_ELECTRON=/Electron/i.test(navigator.userAgent);
 const IS_TOUCH=/iPhone|iPad|iPod|Android/i.test(navigator.userAgent)||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1);
-let cfg={sinkId:'',sinkLabel:'시스템 기본 장치'};
+let cfg={sinkId:'',sinkLabel:'시스템 기본 장치',inId:'',inLabel:''};
 let run=null,calls=[];
 
 // ---------- 설정 ----------
 const FIELDS=['model','src','tgt','input','voiceMode','vol','spd','pace','backlog','fs'];
 function save(){
-  const d={gate:$('gate').checked,showSrc:$('showSrc').checked,sinkId:cfg.sinkId,sinkLabel:cfg.sinkLabel,remember:$('remember').checked};
+  const d={gate:$('gate').checked,showSrc:$('showSrc').checked,sinkId:cfg.sinkId,sinkLabel:cfg.sinkLabel,inId:cfg.inId,inLabel:cfg.inLabel,remember:$('remember').checked};
   FIELDS.forEach(k=>d[k]=$(k).value);
   if(d.remember)d.key=$('key').value;
   localStorage.setItem(LS,JSON.stringify(d));
@@ -150,8 +155,12 @@ function restore(){
   if(d.key)$('key').value=d.key;
   $('remember').checked=!!d.remember;
   cfg.sinkId=d.sinkId||'';cfg.sinkLabel=d.sinkLabel||'시스템 기본 장치';$('devName').value=cfg.sinkLabel;
-  if(!HAS_DISPLAY){$('input').value='mic';[...$('input').options].forEach(o=>{if(o.value==='tab')o.disabled=true})}
-  else if(d.input==null&&IS_TOUCH)$('input').value='mic';
+  cfg.inId=d.inId||'';cfg.inLabel=d.inLabel||'';
+  if(cfg.inId){$('inDev').innerHTML=`<option value="${cfg.inId}">${cfg.inLabel||'저장된 장치'}</option>`;$('inDev').value=cfg.inId}
+  if(IS_ELECTRON){const o=[...$('input').options].find(x=>x.value==='tab');o.textContent='🖥 컴퓨터에서 나는 모든 소리 (데스크톱 앱 전용, 어떤 플레이어든 가능)';
+    if(d.input==null)$('input').value='tab';if(d.gate==null)$('gate').checked=true}
+  else if(!HAS_DISPLAY){$('input').value='mic';[...$('input').options].forEach(o=>{if(o.value==='tab')o.disabled=true})}
+  if(!IS_ELECTRON&&HAS_DISPLAY&&d.input==null&&IS_TOUCH)$('input').value='mic';
   applyUi();
 }
 function applyUi(){
@@ -164,7 +173,7 @@ function applyUi(){
   $('devBox').classList.toggle('hide',!($('voiceMode').value==='gemini'&&canSink));
   $('inputHelp').textContent=$('input').value==='mic'
     ?'영상이 나오는 기기의 스피커 소리를 이 기기의 마이크가 듣습니다. 영상 쪽 소리를 크게, 주변은 조용하게.'
-    :'공유 창에서 「탭」 → 영상 탭 선택 → 「탭 오디오도 공유」 체크. 이 앱은 다른 탭에서 실행하세요.';
+    :IS_ELECTRON?'맥/PC에서 재생되는 모든 소리를 직접 가져옵니다. 번역 음성도 같이 들어가므로 「듣기 일시정지」를 켜 두세요.':'공유 창에서 「탭」 → 영상 탭 선택 → 「탭 오디오도 공유」 체크. 이 앱은 다른 탭에서 실행하세요.';
   if(run&&run.player){run.player.volume=+$('vol').value;run.player.playbackRate=+$('spd').value}
 }
 document.querySelectorAll('input,select').forEach(e=>e.addEventListener('input',()=>{applyUi();save()}));
@@ -186,6 +195,15 @@ $('pickDev').onclick=async()=>{
     $('devName').value=cfg.sinkLabel;save();
   }catch(e){setStatus('장치 선택 취소/실패: '+e.message,true)}
 };
+$('pickIn').onclick=async()=>{
+  try{
+    const t=await navigator.mediaDevices.getUserMedia({audio:true});t.getTracks().forEach(x=>x.stop());
+    const list=(await navigator.mediaDevices.enumerateDevices()).filter(d=>d.kind==='audioinput');
+    $('inDev').innerHTML='<option value="">마이크: 기본 장치</option>'+list.map(d=>`<option value="${d.deviceId}">${d.label||d.deviceId.slice(0,8)}</option>`).join('');
+    $('inDev').value=cfg.inId;setStatus('입력 장치 목록을 불러왔습니다.');
+  }catch(e){setStatus('입력 장치를 불러오지 못했습니다: '+e.message,true)}
+};
+$('inDev').onchange=()=>{const o=$('inDev').selectedOptions[0];cfg.inId=$('inDev').value;cfg.inLabel=o?o.textContent:'';save()};
 $('resetDev').onclick=()=>{cfg.sinkId='';cfg.sinkLabel='시스템 기본 장치';$('devName').value=cfg.sinkLabel;save()};
 async function applySink(a){
   if(cfg.sinkId&&a.setSinkId){try{await a.setSinkId(cfg.sinkId)}catch(e){setStatus('이 장치로 출력 불가, 기본 장치로 재생: '+e.message,true)}}
@@ -394,8 +412,12 @@ async function start(){
       audioTrack=stream.getAudioTracks()[0];
       if(!audioTrack){stream.getTracks().forEach(t=>t.stop());setStatus('오디오가 공유되지 않았습니다. 「탭 오디오도 공유」를 체크하세요.',true);return}
       surface=stream.getVideoTracks()[0]?.getSettings().displaySurface||'';
+      if(IS_ELECTRON)stream.getVideoTracks().forEach(t=>t.applyConstraints({frameRate:1,width:320,height:180}).catch(()=>{}));
     }else{
-      stream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:false,autoGainControl:true}});
+      const virt=/blackhole|loopback|soundflower|vb-cable|virtual/i.test(cfg.inLabel);
+      const ac={echoCancellation:!virt,noiseSuppression:false,autoGainControl:!virt};
+      if(cfg.inId)ac.deviceId={exact:cfg.inId};
+      stream=await navigator.mediaDevices.getUserMedia({audio:ac});
       audioTrack=stream.getAudioTracks()[0];
     }
   }catch(e){setStatus((mode==='mic'?'마이크 사용이 거부되었거나 불가능합니다: ':'공유가 취소되었습니다: ')+e.message,true);return}
